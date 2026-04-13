@@ -1,0 +1,9 @@
+# Maven build folder
+target/
+
+# Secrets file
+application-secrets.properties
+
+# Optional (good practice)
+*.log
+*.class

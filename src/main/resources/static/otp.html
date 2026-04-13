@@ -1,0 +1,192 @@
+<!DOCTYPE html>
+<html>
+<head>
+<title>OTP Verification</title>
+<style>
+body {
+    font-family: 'Segoe UI', sans-serif;
+    background: #0f172a;
+    display: flex;
+    justify-content: center;
+    align-items: center;
+    min-height: 100vh;
+    margin: 0;
+    color: white;
+}
+.container {
+    width: 420px;
+    background: #1e293b;
+    padding: 25px;
+    border-radius: 16px;
+    box-shadow: 0 0 25px rgba(0,0,0,0.6);
+}
+h2 { text-align:center; margin-bottom: 12px; }
+input, select {
+    width: 92%;
+    padding: 12px;
+    margin: 8px;
+    border-radius: 8px;
+    border: none;
+    background: #334155;
+    color: white;
+}
+button {
+    padding: 10px;
+    margin: 8px;
+    width: 92%;
+    border: none;
+    border-radius: 8px;
+    cursor: pointer;
+    background: #22c55e;
+    color: black;
+    font-weight: bold;
+}
+#result {
+    margin-top: 16px;
+    padding: 12px;
+    border-radius: 10px;
+    background: #020617;
+    font-size: 14px;
+    word-break: break-word;
+}
+.safe { color:#22c55e; }
+.block { color:#ef4444; }
+.risk { color:#facc15; }
+</style>
+</head>
+<body>
+<div class="container">
+    <h2>OTP Verification</h2>
+    <div id="ctx"></div>
+
+    <input id="email" placeholder="Email" readonly>
+    <select id="channel">
+        <option value="EMAIL">Send OTP to Email</option>
+        <option value="PHONE">Send OTP to Phone</option>
+    </select>
+    <input id="phone" placeholder="Enter phone number for phone OTP">
+
+    <button onclick="sendOtp()">Send OTP</button>
+
+    <input id="otp" placeholder="Enter OTP">
+    <button onclick="verifyOtp()">Verify OTP</button>
+    <button onclick="backToLogin()">Back to Login</button>
+
+    <div id="result"></div>
+</div>
+
+<script>
+const APP_VERSION = "2026-04-01-r3";
+let otpContext = null;
+
+function getDeviceName(userAgent){
+    if(!userAgent) return "Unknown Device";
+    if(userAgent.includes("Windows")) return "Windows Device";
+    if(userAgent.includes("Android")) return "Android Device";
+    if(userAgent.includes("iPhone")) return "iPhone";
+    if(userAgent.includes("iPad")) return "iPad";
+    if(userAgent.includes("Mac OS")) return "Mac Device";
+    if(userAgent.includes("Linux")) return "Linux Device";
+    return "Web Browser Device";
+}
+
+function show(msg, cls){
+    document.getElementById("result").innerHTML = `<div class="${cls}">${msg}</div>`;
+}
+
+function backToLogin(){
+    window.location.href = "/index.html";
+}
+
+function init(){
+    const raw = sessionStorage.getItem("otpContext");
+    if(!raw){
+        show("No medium-risk session found. Please login again.", "block");
+        return;
+    }
+
+    otpContext = JSON.parse(raw);
+    document.getElementById("email").value = otpContext.email || "";
+
+    const channel = document.getElementById("channel");
+    const methods = Array.isArray(otpContext.methods) ? otpContext.methods : ["EMAIL"];
+    if(!methods.includes("PHONE")){
+        channel.value = "EMAIL";
+        channel.options[1].disabled = false; // allow manual phone entry
+    }
+
+    const phoneInput = document.getElementById("phone");
+    if(otpContext.phoneMasked){
+        phoneInput.placeholder = `Phone on profile: ${otpContext.phoneMasked}`;
+    }
+
+    document.getElementById("ctx").innerHTML =
+        `<div class="risk">Medium risk detected</div>
+         <div><b>Version:</b> ${APP_VERSION}</div>
+         <div><b>Location:</b> ${otpContext.location || "Unknown"}</div>
+         <div><b>IP:</b> ${otpContext.ip || "Unknown"}</div>
+         <div><b>Device:</b> ${getDeviceName(otpContext.deviceId || "")}</div>`;
+}
+
+async function sendOtp(){
+    if(!otpContext){
+        show("Session missing. Please login again.", "block");
+        return;
+    }
+
+    const email = document.getElementById("email").value.trim();
+    const channel = document.getElementById("channel").value;
+    const phone = document.getElementById("phone").value.trim();
+
+    const res = await fetch("/send-otp", {
+        method:"POST",
+        headers:{"Content-Type":"application/json"},
+        body:JSON.stringify({ email, channel, phone })
+    });
+
+    const data = await res.json();
+    if(data.status === "OTP_CHANNEL_REQUIRED" || data.status === "BLOCKED"){
+        show(`OTP send failed<br><b>Reason:</b> ${data.reason || data.message || "Unable to send OTP"}`, "block");
+        return;
+    }
+
+    if(!data.sent){
+        show(`OTP not sent<br><b>Reason:</b> ${data.failureReason || data.message || "Provider configuration issue"}${data.configHint ? `<br><b>Fix:</b> ${data.configHint}` : ""}`, "block");
+        return;
+    }
+
+    show(`OTP sent via ${data.channel}. Check your ${data.channel === "PHONE" ? "phone" : "email"} (and spam folder).`, "safe");
+}
+
+async function verifyOtp(){
+    if(!otpContext){
+        show("Session missing. Please login again.", "block");
+        return;
+    }
+
+    const otp = document.getElementById("otp").value.trim();
+    if(!otp){
+        show("Please enter OTP", "block");
+        return;
+    }
+
+    const res = await fetch("/verify-otp", {
+        method:"POST",
+        headers:{"Content-Type":"application/json"},
+        body:JSON.stringify({ email: otpContext.email, otp })
+    });
+
+    const data = await res.json();
+    if(data.status !== "LOGIN_SUCCESS"){
+        show(`OTP verification failed<br><b>Reason:</b> ${data.reason || "Invalid OTP"}`, "block");
+        return;
+    }
+
+    sessionStorage.removeItem("otpContext");
+    show(`Login successful<br><b>Risk:</b> MEDIUM<br><b>Location:</b> ${data.location || otpContext.location || "Unknown"}`, "safe");
+}
+
+init();
+</script>
+</body>
+</html>

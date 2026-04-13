@@ -1,0 +1,296 @@
+<!DOCTYPE html>
+<html>
+<head>
+<title>Security Dashboard</title>
+
+<style>
+body {
+    font-family: 'Segoe UI', sans-serif;
+    background: #0f172a;
+    display: flex;
+    justify-content: center;
+    align-items: center;
+    min-height: 100vh;
+    margin: 0;
+    color: white;
+}
+
+.container {
+    width: 420px;
+    background: #1e293b;
+    padding: 25px;
+    border-radius: 16px;
+    box-shadow: 0 0 25px rgba(0,0,0,0.6);
+}
+
+h2 {
+    text-align: center;
+    margin-bottom: 20px;
+}
+
+input {
+    width: 92%;
+    padding: 12px;
+    margin: 8px;
+    border-radius: 8px;
+    border: none;
+    background: #334155;
+    color: white;
+}
+
+button {
+    padding: 10px;
+    margin: 5px;
+    width: 45%;
+    border: none;
+    border-radius: 8px;
+    cursor: pointer;
+    background: #22c55e;
+    color: black;
+    font-weight: bold;
+}
+
+button:hover { opacity: 0.85; }
+
+.row { display: flex; justify-content: space-between; }
+
+#result {
+    margin-top: 20px;
+    padding: 12px;
+    border-radius: 10px;
+    background: #020617;
+    font-size: 14px;
+    word-break: break-word;
+}
+
+.safe { color: #22c55e; }
+.risk { color: #facc15; }
+.block { color: #ef4444; }
+
+.badge {
+    padding: 4px 10px;
+    border-radius: 6px;
+    font-size: 12px;
+    font-weight: bold;
+}
+.green { background: #22c55e; }
+.yellow { background: #facc15; color:black; }
+.red { background: #ef4444; }
+</style>
+
+</head>
+<body>
+<div class="container">
+    <h2>Security Dashboard</h2>
+
+    <input id="email" placeholder="Email"><br>
+    <input id="password" type="password" placeholder="Password"><br>
+
+    <div class="row">
+        <button onclick="login()">Login</button>
+        <button onclick="register()">Register</button>
+    </div>
+
+    <div class="row">
+        <button onclick="loadHistory()">History</button>
+        <button onclick="resetForm()">Reset</button>
+    </div>
+
+    <div id="result"></div>
+</div>
+
+<script>
+const APP_VERSION = "2026-04-01-r3";
+let mouseMovements = [];
+
+window.addEventListener("mousemove", e => {
+    mouseMovements.push({x:e.clientX,y:e.clientY,t:Date.now()});
+    if(mouseMovements.length>120) mouseMovements.shift();
+});
+
+function getRecentMouseCount(windowMs = 8000){
+    const now = Date.now();
+    mouseMovements = mouseMovements.filter(m => now - m.t <= windowMs);
+    return mouseMovements.length;
+}
+
+async function getNetworkData(){
+    const fallback = { ip: "0.0.0.0", city: "", country: "", location: "Unknown", timezone: Intl.DateTimeFormat().resolvedOptions().timeZone || "" };
+    const providers = [
+        async () => {
+            const res = await fetch("https://ipwho.is/");
+            const data = await res.json();
+            return {
+                ip: data.ip || "0.0.0.0",
+                city: data.city || "",
+                country: data.country || "",
+                location: (data.city && data.country) ? `${data.city}, ${data.country}` : (data.country || "Unknown"),
+                timezone: data.timezone?.id || fallback.timezone
+            };
+        },
+        async () => {
+            const res = await fetch("https://ipapi.co/json/");
+            const data = await res.json();
+            return {
+                ip: data.ip || "0.0.0.0",
+                city: data.city || "",
+                country: data.country_name || "",
+                location: (data.city && data.country_name) ? `${data.city}, ${data.country_name}` : (data.country_name || "Unknown"),
+                timezone: data.timezone || fallback.timezone
+            };
+        }
+    ];
+
+    for (const fn of providers) {
+        try {
+            const network = await fn();
+            if (network.ip && network.ip !== "0.0.0.0") return network;
+        } catch (_) {}
+    }
+    return fallback;
+}
+
+function getDeviceName(userAgent){
+    if(!userAgent) return "Unknown Device";
+    if(userAgent.includes("Windows")) return "Windows Device";
+    if(userAgent.includes("Android")) return "Android Device";
+    if(userAgent.includes("iPhone")) return "iPhone";
+    if(userAgent.includes("iPad")) return "iPad";
+    if(userAgent.includes("Mac OS")) return "Mac Device";
+    if(userAgent.includes("Linux")) return "Linux Device";
+    return "Web Browser Device";
+}
+
+async function resolveLocationViaBackend(ip, fallbackLocation = "Unknown"){
+    if(!ip || ip === "Unknown") return fallbackLocation;
+    try {
+        const res = await fetch(`/resolve-location?ip=${encodeURIComponent(ip)}`);
+        const data = await res.json();
+        if(data && data.location && data.location !== "Unknown") return data.location;
+    } catch (_) {}
+    return fallbackLocation;
+}
+
+async function register(){
+    const email = document.getElementById("email").value.trim();
+    const password = document.getElementById("password").value;
+
+    const res = await fetch("/register",{
+        method:"POST",
+        headers:{"Content-Type":"application/json"},
+        body:JSON.stringify({email,password})
+    });
+
+    const data = await res.json();
+    if(data.status==="REGISTER_SUCCESS"){
+        show("Registered successfully", "safe");
+    }else{
+        show("User already exists", "block");
+    }
+}
+
+async function login(){
+    const email = document.getElementById("email").value.trim();
+    const password = document.getElementById("password").value;
+    const network = await getNetworkData();
+    const ip = network.ip;
+    const deviceId = navigator.userAgent;
+    const recentMouseCount = getRecentMouseCount(8000);
+
+    const res = await fetch("/analyze-login",{
+        method:"POST",
+        headers:{"Content-Type":"application/json"},
+        body:JSON.stringify({
+            email,
+            password,
+            deviceId,
+            ip,
+            city: network.city,
+            country: network.country,
+            location: network.location,
+            timezone: network.timezone,
+            mouseCount: recentMouseCount,
+            mouseData: mouseMovements
+        })
+    });
+
+    const data = await res.json();
+
+    if(data.status === "BLOCKED"){
+        show(`ACCESS BLOCKED<br><b>Risk:</b> ${data.risk || "HIGH"}<br><b>Reason:</b> ${data.reason}<br><b>Location:</b> ${data.location || network.location || "Unknown"}`, "block");
+        return;
+    }
+
+    if(data.status === "OTP_CHANNEL_REQUIRED"){
+        sessionStorage.setItem("otpContext", JSON.stringify({
+            email,
+            location: data.location || network.location || "Unknown",
+            methods: data.methods || ["EMAIL"],
+            phoneMasked: data.phoneMasked || "",
+            ip: data.ip || ip || "Unknown",
+            deviceId: data.deviceId || deviceId || ""
+        }));
+        window.location.href = "/otp.html";
+        return;
+    }
+
+    const resolvedLocation = await resolveLocationViaBackend(data.ip || ip, data.location || network.location || "Unknown");
+
+    document.getElementById("result").innerHTML =
+        `<div class="safe">Login Successful</div><br>
+         <b>Version:</b> ${APP_VERSION}<br>
+         <b>Risk:</b> <span class="badge green">LOW</span><br><br>
+         <b>Mouse Activity (recent):</b> ${data.mouseCount ?? recentMouseCount}<br>
+         <b>IP:</b> ${data.ip || ip || "Unknown"}<br>
+         <b>Device:</b> ${getDeviceName(data.deviceId || deviceId)}<br>
+         <b>Location:</b> ${resolvedLocation}`;
+
+    mouseMovements = [];
+}
+
+async function loadHistory(){
+    const email = document.getElementById("email").value.trim();
+    const res = await fetch("/history/"+email);
+    const data = await res.json();
+
+    const resolveByIp = async (ip) => {
+        if(!ip || ip === "Unknown") return "Unknown, Unknown";
+        try {
+            const r = await fetch(`/resolve-location?ip=${encodeURIComponent(ip)}`);
+            const d = await r.json();
+            return `${d.city || "Unknown"}, ${d.country || "Unknown"}`;
+        } catch (_) {
+            return "Unknown, Unknown";
+        }
+    };
+
+    const rows = await Promise.all(data.map(async (h) => {
+        let city = h.city || "Unknown";
+        let country = h.country || "Unknown";
+        if ((city === "Unknown" || city === "null") && (country === "Unknown" || country === "null")) {
+            const resolved = await resolveByIp(h.ip);
+            const parts = resolved.split(",");
+            city = (parts[0] || "Unknown").trim();
+            country = (parts[1] || "Unknown").trim();
+        }
+        return `Location: ${city}, ${country}<br>IP: ${h.ip || "Unknown"}<br>Time: ${h.loginTime}<hr>`;
+    }));
+
+    document.getElementById("result").innerHTML = `<h3>Login History</h3><div style="font-size:12px;margin-bottom:8px">Version: ${APP_VERSION}</div>${rows.join("")}`;
+}
+
+function show(msg,type){
+    document.getElementById("result").innerHTML = `<div class="${type}">${msg}</div>`;
+}
+
+function resetForm(){
+    document.getElementById("email").value = "";
+    document.getElementById("password").value = "";
+    document.getElementById("result").innerHTML = "";
+    mouseMovements = [];
+    sessionStorage.removeItem("otpContext");
+}
+</script>
+
+</body>
+</html>
